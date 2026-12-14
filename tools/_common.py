@@ -10,6 +10,7 @@ import os
 import re
 import subprocess
 import sys
+from functools import lru_cache
 from pathlib import Path
 
 import yaml
@@ -66,17 +67,21 @@ def module_of(p) -> str:
                  if s.startswith("phive-rules-")), "?")
 
 
+@lru_cache(maxsize=None)
 def site_base_url() -> str:
     """Base URL (always ending in "/") used to turn relative document()
     refs into fetchable same-origin URLs at SEF-compile time.
 
-    Order: PHIVE_SITE_BASE_URL env override, then `site_base_url` in
-    config/sources.yaml. Empty string means "no rewriting" — the relative
-    refs stay as they are (and then break in the browser: Saxon-JS resolves
-    them against the build machine's file:// base baked into the SEF)."""
-    env = os.environ.get("PHIVE_SITE_BASE_URL", "").strip()
-    if env:
-        return env.rstrip("/") + "/"
+    Order: PHIVE_SITE_BASE_URL env override — an explicitly set variable
+    wins even when empty (PHIVE_SITE_BASE_URL= force-disables the
+    rewriting) — otherwise `site_base_url` from config/sources.yaml.
+    Empty string means "no rewriting": relative refs stay as-is and then
+    break in the browser (Saxon-JS resolves them against the build
+    machine's file:// base baked into the SEF)."""
+    env = os.environ.get("PHIVE_SITE_BASE_URL")
+    if env is not None:
+        env = env.strip()
+        return env.rstrip("/") + "/" if env else ""
     try:
         cfg = yaml.safe_load(SOURCES.read_text()) or {}
     except Exception:  # noqa: BLE001

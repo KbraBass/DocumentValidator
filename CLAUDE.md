@@ -61,9 +61,14 @@ every relative `document()` ref to an absolute same-origin URL under
 `site_base_url` (config/sources.yaml; env override `PHIVE_SITE_BASE_URL`) and
 stages the sidecars under `site/validation-assets/codedb/…` (`build_manifest.py`
 publishes them). Consequence: browser validation of those formats fetches the
-codedb from the configured base — on a fresh local checkout, before the first
-deploy, those URLs 404 and the layer is skipped; after one deploy everything
-resolves (GitHub Pages sends `Access-Control-Allow-Origin: *`).
+codedb from the configured base. The baked URLs are origin-locked: a fresh
+local checkout (or a fork) fetches them from wherever `site_base_url` points —
+before the first post-fix deploy those URLs 404, Saxon-JS raises FODC0002
+(“Get failure”) and the row shows an **Error** badge (not a clean skip);
+after one deploy everything resolves (GitHub Pages sends
+`Access-Control-Allow-Origin: *`, so even a local origin works cross-site).
+Forks/mirrors must set `site_base_url` (or `PHIVE_SITE_BASE_URL`) to their own
+origin and rebuild.
 
 Per-file cost: each SEF is fetched + gunzipped + `JSON.parse`d **once** (cached
 as a parsed object in `_sefInternal`) and reused via Saxon's `stylesheetInternal`

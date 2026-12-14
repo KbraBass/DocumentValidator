@@ -35,7 +35,7 @@ import yaml
 
 from _common import (ASSETS, ASSETS_CODEDB, ASSETS_SCH, ASSETS_XSD,
                      CODEDB_STAGED, DEPS_XSD, MANIFEST, PHIVE_DIR, FORMATS,
-                     SOURCES, latest_version, log, module_dir, run,
+                     SOURCES, latest_version, log, module_dir, module_of, run,
                      templatize, version_key)
 from parse_ves_registry import parse_all
 
@@ -55,12 +55,6 @@ XSD_BY_ROOT = {
 
 _sef_cache: dict = {}            # xslt path → manifest rel (copied once)
 _custom_cache: dict = {}        # xslt path → frozenset of customization ids
-_module_of_re = "phive-rules-"
-
-
-def _module_of(p) -> str:
-    return next((s[len(_module_of_re):] for s in p.parts
-                 if s.startswith(_module_of_re)), "?")
 
 
 def copy_sef(xslt_path):
@@ -73,7 +67,7 @@ def copy_sef(xslt_path):
     sef = xslt_path.with_suffix(".sef.json")
     if not sef.exists():
         return None
-    module = _module_of(xslt_path)
+    module = module_of(xslt_path)
     rel = xslt_path.relative_to(module_dir(module)).as_posix()[:-len(".xslt")]
     dst = ASSETS_SCH / module / (rel + ".sef.json.gz")
     dst.parent.mkdir(parents=True, exist_ok=True)
@@ -169,7 +163,7 @@ def discover_leftovers(used_xslt: set, ignore_globs) -> list[dict]:
             "phive-rules-*/src/main/resources/external/schematron/**/*.xslt"):
         if xslt.resolve() in used_xslt or not xslt.with_suffix(".sef.json").exists():
             continue
-        module = _module_of(xslt)
+        module = module_of(xslt)
         rel = xslt.relative_to(module_dir(module)).as_posix()
         if any(fnmatch.fnmatch(rel, g) or fnmatch.fnmatch(f"{module}/{rel}", g)
                for g in ignore_globs):

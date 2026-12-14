@@ -78,12 +78,20 @@ def stage_codedb_refs(xslt) -> tuple[object, list[str]]:
         except ValueError:
             rel = type(target)(*ref.split("/"))
         dst = CODEDB_STAGED / module / rel
+        # Containment: a ref with ../ segments must not write outside the
+        # staging subtree (defensive — no current upstream trigger).
+        if not dst.resolve().is_relative_to(CODEDB_STAGED.resolve()):
+            log(f"⚠ {xslt.name}: document('{ref}') escapes the staging "
+                "tree — left as-is")
+            continue
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(target, dst)
         staged.append(f"{module}/{rel.as_posix()}")
         url = base + "validation-assets/codedb/" + module + "/" + rel.as_posix()
         pat = re.compile(r"""document\(\s*(['"])""" + re.escape(ref) + r"""\1\s*\)""")
-        out = pat.sub(lambda m, url=url: f"document('{url}')", out)
+        # Preserve the source quote char — normalising it could produce
+        # malformed XML when a literal sits inside a same-quoted attribute.
+        out = pat.sub(lambda m, url=url: f"document({m.group(1)}{url}{m.group(1)})", out)
     if out == text:
         return xslt, []
     rel_to_clone = xslt.relative_to(PHIVE_DIR)
@@ -100,17 +108,19 @@ def compile_one(xslt) -> tuple[str, str]:
     GIL is released while `subprocess.run` waits on Node."""
     sef = xslt.with_suffix(".sef.json")
     source, staged = stage_codedb_refs(xslt)
-    if sef.exists() and sef.stat().st_mtime >= xslt.stat().st_mtime:
-        return "cached", ""
-    p = run([
-        "node", str(VENDOR_XSLT3),
-        f"-xsl:{source}", f"-export:{sef}", "-nogo", "-t",
-    ], check=False)
-    if p.returncode != 0 or not sef.exists():
-        return "failed", p.stderr.strip()[:400]
-    if source != xslt:
-        source.unlink(missing_ok=True)
-    return "compiled", ""
+    try:
+        if sef.exists() and sef.stat().st_mtime >= xslt.stat().st_mtime:
+            return "cached", ""
+        p = run([
+            "node", str(VENDOR_XSLT3),
+            f"-xsl:{source}", f"-export:{sef}", "-nogo", "-t",
+        ], check=False)
+        if p.returncode != 0 or not sef.exists():
+            return "failed", p.stderr.strip()[:400]
+        return "compiled", ""
+    finally:
+        if source != xslt:
+            source.unlink(missing_ok=True)
 
 
 def _workers() -> int:
@@ -133,6 +143,21 @@ def main() -> int:
     if not PHIVE_DIR.exists():
         log("no clone — run fetch_phive.py first")
         return 1
+
+    # The mtime cache below doesn't know about site_base_url: if the base
+    # changed since the last run, the baked-in URLs in the cached SEFs are
+    # stale — drop them so everything recompiles against the new base.
+    base_marker = WORK / ".sef-base-url"
+    base = site_base_url()
+    if base_marker.exists() and base_marker.read_text(encoding="utf-8") != base:
+        log("site_base_url changed — invalidating cached SEFs")
+        for sef in PHIVE_DIR.glob("phive-rules-*/**/*.sef.json"):
+            sef.unlink(missing_ok=True)
+    base_marker.write_text(base, encoding="utf-8")
+
+    # Staging is a per-build product: start clean so sidecars orphaned by
+    # upstream changes don't get republished forever.
+    shutil.rmtree(CODEDB_STAGED, ignore_errors=True)
 
     xslts = sorted(PHIVE_DIR.glob(
         "phive-rules-*/src/main/resources/external/schematron/**/*.xslt"))
