@@ -19,5 +19,11 @@
     "expect_badge": "Pass",
     "expect_match": "best",
     "note": "PREFIX/startswith match (urn:cen.eu:en16931:2017) → yellow best-match banner"
+  },
+  {
+    "file": "tests/fixtures/factur-x-1.10-en16931-valid.xml",
+    "force_format": "file:zugferd:2.6/FACTUR-X_EN16931.xslt",
+    "expect_badge": "Pass",
+    "note": "Factur-X 1.10 EN16931 sample from the official Factur-X 1.10 release bundle (2026-12-08), format forced (discovered Factur-X formats are manual-select). Regression for #2: the ruleset calls document('FACTUR-X_EN16931_codedb.xml') — before the codedb rewrite the whole Schematron layer failed in the browser (Error badge, FODC0002)"
   }
 ]

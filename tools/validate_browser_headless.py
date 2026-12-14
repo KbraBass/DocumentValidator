@@ -106,6 +106,9 @@ def main() -> int:
 
             # ── Analytics dashboard: validate all fixtures at once, then
             #    switch to the Analytics tab and assert the dashboard built.
+            #    Reset the forced format first, or every fixture would run
+            #    against the last case's ruleset (skewing the dashboard).
+            page.eval_on_selector("#phive-format", "el => el.value = ''")
             page.set_input_files("#phive-input", [str(ROOT / c["file"]) for c in cases])
             page.click("#phive-run")
             page.wait_for_function(

@@ -6,10 +6,14 @@ things live.
 """
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
+from functools import lru_cache
 from pathlib import Path
+
+import yaml
 
 # ── Layout ──────────────────────────────────────────────────────────
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,7 +30,12 @@ SITE = ROOT / "site"
 ASSETS = SITE / "validation-assets"       # the committed product
 ASSETS_SCH = ASSETS / "schematron"
 ASSETS_XSD = ASSETS / "schemas"
+ASSETS_CODEDB = ASSETS / "codedb"         # same-origin codelist sidecars
 MANIFEST = ASSETS / "manifest.json"
+
+# compile_sef.py stages every document() sidecar it finds here; build_manifest.py
+# copies the tree into ASSETS_CODEDB so the rewritten same-origin URLs resolve.
+CODEDB_STAGED = WORK / "codedb-staged"
 
 # Node SEF compiler, fetched by fetch_vendor.py into the gitignored work/.
 VENDOR_XSLT3 = WORK / "vendor" / "node_modules" / "xslt3" / "xslt3.js"
@@ -50,6 +59,35 @@ def run(cmd, cwd=None, check=True, capture=True) -> subprocess.CompletedProcess:
 
 def module_dir(module: str) -> Path:
     return PHIVE_DIR / f"phive-rules-{module}" / SCHEMATRON_REL
+
+
+def module_of(p) -> str:
+    """phive-rules module name for a path inside the clone ("?" if outside)."""
+    return next((s[len("phive-rules-"):] for s in Path(p).parts
+                 if s.startswith("phive-rules-")), "?")
+
+
+@lru_cache(maxsize=None)
+def site_base_url() -> str:
+    """Base URL (always ending in "/") used to turn relative document()
+    refs into fetchable same-origin URLs at SEF-compile time.
+
+    Order: PHIVE_SITE_BASE_URL env override — an explicitly set variable
+    wins even when empty (PHIVE_SITE_BASE_URL= force-disables the
+    rewriting) — otherwise `site_base_url` from config/sources.yaml.
+    Empty string means "no rewriting": relative refs stay as-is and then
+    break in the browser (Saxon-JS resolves them against the build
+    machine's file:// base baked into the SEF)."""
+    env = os.environ.get("PHIVE_SITE_BASE_URL")
+    if env is not None:
+        env = env.strip()
+        return env.rstrip("/") + "/" if env else ""
+    try:
+        cfg = yaml.safe_load(SOURCES.read_text()) or {}
+    except Exception:  # noqa: BLE001
+        cfg = {}
+    val = (cfg.get("site_base_url") or "").strip()
+    return val.rstrip("/") + "/" if val else ""
 
 
 def selected_modules(cfg: dict) -> list[str]:
