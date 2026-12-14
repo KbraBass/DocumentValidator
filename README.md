@@ -139,6 +139,13 @@ XSD layer, multi-ruleset composition, or an auto-detect rule. When helger
 ships new rules, just re-run `tools/update.sh` (or `--clean` for a fresh
 fetch).
 
+`config/sources.yaml` also carries `site_base_url` — the public origin of the
+deployed site. Some upstream rulesets (the Factur-X/ZUGFeRD family) call
+`document()` against a sibling codelist file; the build rewrites those refs to
+absolute URLs under this base so Saxon-JS can fetch them in the browser (see
+issue #2). Forks/mirrors should point it at their own origin (env override:
+`PHIVE_SITE_BASE_URL`; set it empty to disable the rewriting).
+
 ## Layout
 
 | Path | What |

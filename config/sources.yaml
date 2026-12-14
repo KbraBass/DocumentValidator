@@ -8,6 +8,16 @@
 # ── phive-rules repository ──────────────────────────────────────────
 repo: https://github.com/phax/phive-rules.git
 
+# Public base URL of the deployed site (trailing slash optional). Some
+# upstream rulesets (the Factur-X/ZUGFeRD family) call document() against
+# a sibling codelist file; compile_sef.py rewrites those refs to absolute
+# same-origin URLs under this base so Saxon-JS can fetch them in the
+# browser (issue #2). PHIVE_SITE_BASE_URL overrides this — an explicitly
+# set value wins even when empty (PHIVE_SITE_BASE_URL= force-disables the
+# rewriting; browser Schematron then fails for those rulesets). Forks and
+# mirrors must point this at their own deployed origin.
+site_base_url: https://kbrabass.github.io/DocumentValidator/
+
 # Which upstream ref to track. `fetch_phive.py` re-fetches this on every run
 # and moves to its latest commit, so the value decides how new formats arrive:
 #   • a branch, e.g. `master`  → picks up modules/versions as soon as Helger

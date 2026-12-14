@@ -33,9 +33,10 @@ from datetime import datetime, timezone
 
 import yaml
 
-from _common import (ASSETS, ASSETS_SCH, ASSETS_XSD, DEPS_XSD, MANIFEST,
-                     PHIVE_DIR, FORMATS, SOURCES, latest_version, log,
-                     module_dir, run, templatize, version_key)
+from _common import (ASSETS, ASSETS_CODEDB, ASSETS_SCH, ASSETS_XSD,
+                     CODEDB_STAGED, DEPS_XSD, MANIFEST, PHIVE_DIR, FORMATS,
+                     SOURCES, latest_version, log, module_dir, module_of, run,
+                     templatize, version_key)
 from parse_ves_registry import parse_all
 
 SCHEMA_LOC = re.compile(r'schemaLocation\s*=\s*"([^"]+)"')
@@ -54,12 +55,6 @@ XSD_BY_ROOT = {
 
 _sef_cache: dict = {}            # xslt path → manifest rel (copied once)
 _custom_cache: dict = {}        # xslt path → frozenset of customization ids
-_module_of_re = "phive-rules-"
-
-
-def _module_of(p) -> str:
-    return next((s[len(_module_of_re):] for s in p.parts
-                 if s.startswith(_module_of_re)), "?")
 
 
 def copy_sef(xslt_path):
@@ -72,7 +67,7 @@ def copy_sef(xslt_path):
     sef = xslt_path.with_suffix(".sef.json")
     if not sef.exists():
         return None
-    module = _module_of(xslt_path)
+    module = module_of(xslt_path)
     rel = xslt_path.relative_to(module_dir(module)).as_posix()[:-len(".xslt")]
     dst = ASSETS_SCH / module / (rel + ".sef.json.gz")
     dst.parent.mkdir(parents=True, exist_ok=True)
@@ -81,6 +76,17 @@ def copy_sef(xslt_path):
     out = dst.relative_to(ASSETS).as_posix()
     _sef_cache[key] = out
     return out
+
+
+def stage_codedb():
+    """Publish the document() codelist sidecars that compile_sef.py staged
+    (work/codedb-staged/<module>/…) under site/validation-assets/codedb/…,
+    where the same-origin URLs rewritten into the SEFs point."""
+    if not CODEDB_STAGED.exists():
+        return
+    n = sum(1 for _ in CODEDB_STAGED.rglob("*") if _.is_file())
+    shutil.copytree(CODEDB_STAGED, ASSETS_CODEDB, dirs_exist_ok=True)
+    log(f"  staged {n} codelist sidecar(s) under validation-assets/codedb/")
 
 
 def customizations(xslt_path) -> frozenset:
@@ -157,7 +163,7 @@ def discover_leftovers(used_xslt: set, ignore_globs) -> list[dict]:
             "phive-rules-*/src/main/resources/external/schematron/**/*.xslt"):
         if xslt.resolve() in used_xslt or not xslt.with_suffix(".sef.json").exists():
             continue
-        module = _module_of(xslt)
+        module = module_of(xslt)
         rel = xslt.relative_to(module_dir(module)).as_posix()
         if any(fnmatch.fnmatch(rel, g) or fnmatch.fnmatch(f"{module}/{rel}", g)
                for g in ignore_globs):
@@ -186,10 +192,11 @@ def main() -> int:
     fmt_cfg = yaml.safe_load(FORMATS.read_text()) if FORMATS.exists() else {}
     ignore_globs = (fmt_cfg.get("discovery") or {}).get("ignore", []) or []
 
-    for d in (ASSETS_SCH, ASSETS_XSD):
+    for d in (ASSETS_SCH, ASSETS_XSD, ASSETS_CODEDB):
         if d.exists():
             shutil.rmtree(d)
     ASSETS.mkdir(parents=True, exist_ok=True)
+    stage_codedb()
 
     log("parsing VES registry…")
     ves = parse_all()
