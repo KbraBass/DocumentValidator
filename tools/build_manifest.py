@@ -33,9 +33,10 @@ from datetime import datetime, timezone
 
 import yaml
 
-from _common import (ASSETS, ASSETS_SCH, ASSETS_XSD, DEPS_XSD, MANIFEST,
-                     PHIVE_DIR, FORMATS, SOURCES, latest_version, log,
-                     module_dir, run, templatize, version_key)
+from _common import (ASSETS, ASSETS_CODEDB, ASSETS_SCH, ASSETS_XSD,
+                     CODEDB_STAGED, DEPS_XSD, MANIFEST, PHIVE_DIR, FORMATS,
+                     SOURCES, latest_version, log, module_dir, run,
+                     templatize, version_key)
 from parse_ves_registry import parse_all
 
 SCHEMA_LOC = re.compile(r'schemaLocation\s*=\s*"([^"]+)"')
@@ -81,6 +82,17 @@ def copy_sef(xslt_path):
     out = dst.relative_to(ASSETS).as_posix()
     _sef_cache[key] = out
     return out
+
+
+def stage_codedb():
+    """Publish the document() codelist sidecars that compile_sef.py staged
+    (work/codedb-staged/<module>/…) under site/validation-assets/codedb/…,
+    where the same-origin URLs rewritten into the SEFs point."""
+    if not CODEDB_STAGED.exists():
+        return
+    n = sum(1 for _ in CODEDB_STAGED.rglob("*") if _.is_file())
+    shutil.copytree(CODEDB_STAGED, ASSETS_CODEDB, dirs_exist_ok=True)
+    log(f"  staged {n} codelist sidecar(s) under validation-assets/codedb/")
 
 
 def customizations(xslt_path) -> frozenset:
@@ -186,10 +198,11 @@ def main() -> int:
     fmt_cfg = yaml.safe_load(FORMATS.read_text()) if FORMATS.exists() else {}
     ignore_globs = (fmt_cfg.get("discovery") or {}).get("ignore", []) or []
 
-    for d in (ASSETS_SCH, ASSETS_XSD):
+    for d in (ASSETS_SCH, ASSETS_XSD, ASSETS_CODEDB):
         if d.exists():
             shutil.rmtree(d)
     ASSETS.mkdir(parents=True, exist_ok=True)
+    stage_codedb()
 
     log("parsing VES registry…")
     ves = parse_all()

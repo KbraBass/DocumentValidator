@@ -52,6 +52,19 @@ SEFs are stored **gzipped** (`.sef.json.gz`, ~10–17×); the browser gunzips vi
 auto-decodes). The CLI runs source XSLT from the clone, so gzip doesn't affect
 it.
 
+Some upstream rulesets are **not** self-contained: the Factur-X/ZUGFeRD family
+calls `document('FACTUR-X_…_codedb.xml')` against a codelist sidecar beside the
+stylesheet (issue #2). Compiled naively, those relative refs resolve against the
+build machine's `file://` base baked into the SEF — unfetchable in the browser,
+so Saxon-JS drops the whole Schematron layer. `compile_sef.py` therefore rewrites
+every relative `document()` ref to an absolute same-origin URL under
+`site_base_url` (config/sources.yaml; env override `PHIVE_SITE_BASE_URL`) and
+stages the sidecars under `site/validation-assets/codedb/…` (`build_manifest.py`
+publishes them). Consequence: browser validation of those formats fetches the
+codedb from the configured base — on a fresh local checkout, before the first
+deploy, those URLs 404 and the layer is skipped; after one deploy everything
+resolves (GitHub Pages sends `Access-Control-Allow-Origin: *`).
+
 Per-file cost: each SEF is fetched + gunzipped + `JSON.parse`d **once** (cached
 as a parsed object in `_sefInternal`) and reused via Saxon's `stylesheetInternal`
 across all files — so only the transform itself is per-file. xmllint-wasm has no
