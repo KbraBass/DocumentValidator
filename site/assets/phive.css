@@ -83,6 +83,12 @@ th { background: var(--bg-soft); }
   border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg);
   min-width: 22rem; max-width: 100%;
 }
+.phive__format-filter {
+  font: inherit; font-size: .9rem; padding: .4rem .6rem;
+  border: 1px dashed var(--border); border-radius: 6px; background: var(--bg); color: var(--fg);
+  min-width: 13rem; max-width: 100%;
+}
+.phive__format-filter:focus { outline: 2px solid var(--accent, #4c8bf5); outline-offset: 1px; }
 .phive__dep-toggle { font-size: .82rem; color: var(--fg-light); display: inline-flex; align-items: center; gap: .3rem; cursor: pointer; }
 
 .phive__drop {

@@ -26,12 +26,27 @@ that defaults to **Auto-detect (latest)**.
 | **XSD** | xmllint-wasm (libxml2) | lxml | structure, cardinality, types, unknown elements |
 | **Schematron** | Saxon-JS HE (SEF) | SaxonC HE (saxonche) | calculation chains, VAT/tax math, code lists, conditional rules |
 
-**Auto-detect** keys off the document's **root element**, then — for UBL and
-CII — its **Customization ID** (`cbc:CustomizationID`, or for CII
-`ram:GuidelineSpecifiedDocumentContextParameter/ram:ID`). The most specific
-rule wins (XRechnung before plain EN 16931), and it always resolves to the
+**Auto-detect** uses the same underlying logic as Basware's
+[Format Detective](https://github.com/basware/dh-bastron): the file's **raw
+bytes** are scanned once — no DOM, no XML parse — by an **Aho-Corasick**
+automaton (`site/assets/phive-detector.js`, a faithful port of
+dh-bastron's `formatdetective/AhoCorasick.java`) built from every namespace
+URI and Customization-ID literal the detection rules declare, so all patterns
+are matched in a single bounded pass (default 64 KiB window, override with the
+`data-detect-scan-limit` attribute on `#phive-validator`). A rule fires when
+its namespace occurs in the window and the document element's local name
+matches; the Customization ID (`cbc:CustomizationID`, or for CII
+`ram:GuidelineSpecifiedDocumentContextParameter/ram:ID`) narrows it further.
+Rules are evaluated highest-priority first, so the most specific rule wins
+(XRechnung before plain EN 16931), and detection always resolves to the
 **latest** shipped version of that specification. The detection rules and the
 selectable formats are authored in [`config/formats.yaml`](config/formats.yaml).
+
+The format (VESID) drop-down is **fuzzy-searchable**: type in the search box
+next to it (`pep bls3` finds Peppol BIS 3) and the options filter and re-rank
+live — subsequence matching with prefix / word-boundary / run bonuses
+(`site/assets/phive-fuzzy.js`). The native `<select>` remains the source of
+truth, so scripts and tests that read or set `#phive-format` are unaffected.
 
 ## Analytics (bulk runs)
 
@@ -155,6 +170,9 @@ issue #2). Forks/mirrors should point it at their own origin (env override:
 | `tools/*.py`, `tools/update.sh` | the orchestrator (see header comments) |
 | `serve.py` | no-cache dev preview server for `site/` |
 | `site/` | the deployable static site (index.html, assets/) |
+| `site/assets/phive-detector.js` | Aho-Corasick + parse-free format detection (Format Detective logic) |
+| `site/assets/phive-fuzzy.js` | fuzzy matcher powering the format drop-down search |
+| `tests/js/` | unit tests for the two modules above — `node --test tests/js/` |
 | `site/assets/vendor/` | **fetched, gitignored** Saxon-JS + xmllint-wasm browser runtimes |
 | `site/validation-assets/` | **generated, gitignored** gzipped SEF + XSD + `manifest.json` (build output) |
 | `work/` | **gitignored** clone + Maven JARs + Node `xslt3` compiler (all fetched) |

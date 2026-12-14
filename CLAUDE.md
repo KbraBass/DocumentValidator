@@ -35,9 +35,21 @@ doctype/root. `build_manifest.py` turns each into a format:
   filesystem-discovered formats (`discover_leftovers`, Schematron-only).
 
 The UI groups formats by module in `<optgroup>`s and has a **Hide deprecated**
-toggle (default on). After a batch, the **Analytics** tab renders a printable,
-filterable dashboard from the per-file results (summary cards, segmented
-pass/fail bars, top-10 failing rules, file table).
+toggle (default on). A fuzzy search box (`site/assets/phive-fuzzy.js`) filters
+and re-ranks the drop-down live; the native `#phive-format` `<select>` stays
+the source of truth (tests/scripts drive it directly). After a batch, the
+**Analytics** tab renders a printable, filterable dashboard from the per-file
+results (summary cards, segmented pass/fail bars, top-10 failing rules, file
+table).
+
+**Auto-detect is parse-free and Aho-Corasick-based** (`site/assets/phive-detector.js`,
+a port of dh-bastron's Format Detective `formatdetective/AhoCorasick.java` +
+`Evidence.findRootElement`): one automaton built from every namespace URI and
+Customization-ID literal in `manifest.detection`, one bounded pass over the
+raw file bytes (default 64 KiB, `data-detect-scan-limit` on `#phive-validator`),
+rules evaluated priority-first. Detection no longer consults the parsed DOM —
+`inspectDocument()` remains only for the parse-error guard and the meta display.
+Unit tests: `node --test tests/js/`.
 
 **Validation runs in a Web Worker pool.** `site/assets/phive-engine.js` is the
 shared, DOM-free engine (xmllint XSD + Saxon SVRL). `phive-worker.js` is a

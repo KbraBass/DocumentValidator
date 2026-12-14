@@ -21,8 +21,10 @@
 
   <main>
     <p>Pick a format (or leave it on <strong>Auto-detect</strong>) and drop one or
-       more XML documents below. The page runs <strong>both</strong> validation
-       layers on each — XSD bundle (structure) and the format's Schematron
+       more XML documents below. The format picker is <strong>fuzzy-searchable</strong>:
+       type in the search box (e.g. <code>pep bls3</code>) and the drop-down filters
+       and re-ranks live. The page runs <strong>both</strong> validation
+       layers on each file — XSD bundle (structure) and the format's Schematron
        (business rules) — and shows the results inline.</p>
 
     <div class="phive-callout">
@@ -55,14 +57,21 @@
     </div>
 
     <h2>How auto-detect works</h2>
-    <p>The format is inferred from the document's <strong>root element</strong>;
-       for UBL and CII documents the <strong>Customization ID</strong>
+    <p>Auto-detect uses the same underlying logic as Basware's
+       <strong>Format Detective</strong>: the file's <strong>raw bytes</strong>
+       are scanned once — no DOM, no XML parse — by an
+       <strong>Aho-Corasick</strong> automaton built from every namespace URI
+       and <strong>Customization ID</strong> literal the detection rules
+declare, so all patterns are matched in a single bounded pass.
+       A rule fires when its namespace occurs within the scan window and the
+       document element's local name matches; the Customization-ID evidence
        (<code>cbc:CustomizationID</code>, or for CII
        <code>ram:GuidelineSpecifiedDocumentContextParameter/ram:ID</code>)
-       narrows it to the exact rule set. Auto-detect always selects the
-       <strong>latest</strong> shipped version of the matching specification.
-       The most specific rule wins, e.g. an XRechnung document is detected as
-       XRechnung rather than plain EN&nbsp;16931.</p>
+       narrows it to the exact rule set. Rules are evaluated
+       <strong>highest-priority first</strong>, so the most specific rule wins:
+       an XRechnung document is detected as XRechnung rather than plain
+       EN&nbsp;16931. Auto-detect always selects the <strong>latest</strong>
+       shipped version of the matching specification.</p>
 
     <h2>What each layer checks</h2>
     <table>

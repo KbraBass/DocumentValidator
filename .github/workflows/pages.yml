@@ -34,6 +34,9 @@ jobs:
         with:
           node-version: "20"
 
+      - name: Unit-test the browser modules   # Aho-Corasick detector + fuzzy picker
+        run: node --test tests/js/
+
       - name: Build validation assets
         # --clean: start from a blank slate (no stale state carried over).
         # --prune: drop work/ (clone, JARs, uncompressed SEFs) after the build —
