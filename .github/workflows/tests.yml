@@ -1,0 +1,33 @@
+# Unit tests for the browser modules (Aho-Corasick detector + fuzzy picker).
+# Runs on pull requests so detector/fuzzy changes are gated *before* merge —
+# pages.yml only triggers on pushes to main, which would run the tests after
+# the fact. Same Node major as the deploy workflow.
+
+name: Unit tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  browser-modules:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Unit-test the browser modules
+        run: node --test tests/js/

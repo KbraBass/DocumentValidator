@@ -53,3 +53,12 @@ test("ties keep input order (stable)", () => {
   const ranked = rankItems("a", items);
   assert.deepEqual(ranked.map(r => r.item), items);
 });
+
+test("genuine subsequence on a long text still scores > 0 (clamped)", () => {
+  // 622-char text, both query chars deep inside with no boundary/early bonus:
+  // the raw length penalty would drive the score ≤ 0 — a genuine subsequence
+  // match must never be dropped by rankItems.
+  const long = "c".repeat(311) + "a" + "c".repeat(309) + "b";
+  assert.ok(fuzzyScore("ab", long) > 0);
+  assert.equal(rankItems("ab", [{ text: long }]).length, 1);
+});

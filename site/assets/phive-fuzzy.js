@@ -19,8 +19,10 @@ const WORD = /[a-z0-9]/;
 
 /**
  * Score {@code text} against {@code query}. Higher is better; 0 means "no
- * match" (the query is not a subsequence of the text). An empty query
- * scores 1 for everything (show all, original order).
+ * match" (the query is not a subsequence of the text) and a genuine
+ * subsequence match always scores ≥ 1, even when the length penalty would
+ * otherwise drive it to ≤ 0. An empty query scores 1 for everything
+ * (show all, original order).
  */
 export function fuzzyScore(query, text) {
   if (!query) return 1;
@@ -53,9 +55,11 @@ export function fuzzyScore(query, text) {
   }
   if (qi < q.length) return 0;                      // not a subsequence
 
-  // Prefer shorter targets among equally good matches.
+  // Prefer shorter targets among equally good matches. The penalty (up to -50)
+  // can in principle outweigh the bonuses for very long texts — clamp genuine
+  // matches to a positive score so rankItems never drops a real subsequence.
   score -= Math.min(t.length, 500) * 0.1;
-  return score;
+  return Math.max(score, 1);
 }
 
 /**

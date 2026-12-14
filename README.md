@@ -26,24 +26,30 @@ that defaults to **Auto-detect (latest)**.
 | **XSD** | xmllint-wasm (libxml2) | lxml | structure, cardinality, types, unknown elements |
 | **Schematron** | Saxon-JS HE (SEF) | SaxonC HE (saxonche) | calculation chains, VAT/tax math, code lists, conditional rules |
 
-**Auto-detect** uses the same underlying logic as Basware's
-[Format Detective](https://github.com/basware/dh-bastron): the file's **raw
-bytes** are scanned once — no DOM, no XML parse — by an **Aho-Corasick**
-automaton (`site/assets/phive-detector.js`, a faithful port of
-dh-bastron's `formatdetective/AhoCorasick.java`) built from every namespace
-URI and Customization-ID literal the detection rules declare, so all patterns
-are matched in a single bounded pass (default 64 KiB window, override with the
-`data-detect-scan-limit` attribute on `#phive-validator`). A rule fires when
-its namespace occurs in the window and the document element's local name
-matches; the Customization ID (`cbc:CustomizationID`, or for CII
-`ram:GuidelineSpecifiedDocumentContextParameter/ram:ID`) narrows it further.
-Rules are evaluated highest-priority first, so the most specific rule wins
-(XRechnung before plain EN 16931), and detection always resolves to the
-**latest** shipped version of that specification. The detection rules and the
-selectable formats are authored in [`config/formats.yaml`](config/formats.yaml).
+**Auto-detect** compares each document against the manifest's detection rules:
+its **root element** and its **Customization ID** (`cbc:CustomizationID`, or
+for CII `ram:GuidelineSpecifiedDocumentContextParameter/ram:ID`) are matched
+against every rule, with the same field-scoped semantics the CLI validator
+uses — so browser and CLI always agree. Rules are evaluated
+highest-priority first, and among equal-priority rules the **most specific**
+evidence wins: an extended (chained) Customization ID — e.g. the Italian
+Peppol/AGID one, which appends a national suffix to the generic Peppol billing
+ID — is detected as the specific format, never the generic one. Detection
+always resolves to the **latest** shipped version of that specification. The
+detection rules and the selectable formats are authored in
+[`config/formats.yaml`](config/formats.yaml).
+
+The detection engine (`site/assets/phive-detector.js`) also ships a parse-free
+**Aho-Corasick** byte scanner — a faithful port of Format Detective's
+`formatdetective/AhoCorasick.java` (dh-bastron, internal-only repo): one
+bounded pass (default 64 KiB window; add a `data-detect-scan-limit` attribute
+to `#phive-validator` to override) over the raw file bytes, no DOM — Format
+Detective's file-scoped "literal occurs in the window" family gate. The unit
+tests exercise that mode; the page uses the field-scoped mode above.
 
 The format (VESID) drop-down is **fuzzy-searchable**: type in the search box
-next to it (`pep bls3` finds Peppol BIS 3) and the options filter and re-rank
+next to it (`UBL.BE` ranks the UBL.BE family first; scattered queries like
+`pep bls3` still find Peppol formats) and the options filter and re-rank
 live — subsequence matching with prefix / word-boundary / run bonuses
 (`site/assets/phive-fuzzy.js`). The native `<select>` remains the source of
 truth, so scripts and tests that read or set `#phive-format` are unaffected.

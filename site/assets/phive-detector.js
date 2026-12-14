@@ -11,17 +11,32 @@
  *      comments, processing instructions and doctypes), port of
  *      formatdetective/Evidence.findRootElement. No DOM, no XML parse: the
  *      local name is read straight out of the bytes.
- *   3. Rule ordering — detection rules are evaluated highest-priority first
- *      (Format Detective's RULE_ORDER: priority descending, format id as the
- *      deterministic tiebreak; the manifest order breaks same-priority ties).
+ *   3. Rule ordering — detection rules are evaluated highest-priority first;
+ *      among same-priority rules the most specific evidence wins (the longest
+ *      matching exact Customization-ID literal), so a generic rule whose
+ *      literal is a proper substring of a more specific rule's literal can
+ *      never shadow it (e.g. the Italian Peppol/AGID IDs extend the generic
+ *      Peppol billing ID — the specific rule must win). Manifest order breaks
+ *      any remaining ties (stable sort).
  *
- * The gate for each rule mirrors Format Detective's family gate: the rule's
- * namespace URI must occur (as a literal, found by the automaton) within the
- * bounded scan window, and the document element's local name must match. The
- * Customization-ID evidence (exact / contains / prefix) is likewise matched as
- * literals in the same single automaton pass instead of per-rule string scans.
+ * Two evidence modes:
  *
- * One automaton is built for ALL rules; one pass classifies a file.
+ *   • Byte mode — detect(bytes): Format Detective parity. Every gate is "the
+ *     rule's literal occurs somewhere in the bounded scan window" (default
+ *     64 KiB; the automaton pass is bounded, findRootElement is not). This is
+ *     file-scoped semantics: a literal inside a comment or an embedded
+ *     reference counts as evidence.
+ *   • Field mode — detect(bytes, evidence) with evidence = the parsed
+ *     document's { ns, local, customizationID } (the app's inspectDocument
+ *     meta): the namespace gate is equality against the parsed namespace and
+ *     the Customization-ID evidence is evaluated against the document's actual
+ *     field values (exact = equality; contains / prefix against the value) —
+ *     the same semantics tools/validate.py uses, so browser and CLI agree.
+ *
+ * One automaton is built for ALL rules; one pass classifies a file. Empty
+ * literals are ignored at construction (an empty pattern has no root-goto
+ * entry, so the automaton could never report it); a rule whose only evidence
+ * literals are empty behaves as a root-only rule.
  */
 
 // ── Byte helpers (port of formatdetective/Text.java) ────────────────
@@ -215,6 +230,28 @@ export function findRootElement(bytes, from = 0) {
 }
 
 // ── Scan-buffer preparation ──────────────────────────────────────────
+const decoderUtf16Le = typeof TextDecoder !== "undefined" ? new TextDecoder("utf-16le") : null;
+const decoderUtf16Be = typeof TextDecoder !== "undefined" ? new TextDecoder("utf-16be") : null;
+
+/**
+ * Decodes a dropped file's bytes to text, sniffing the BOM: UTF-16 LE/BE are
+ * decoded as such (the decoders consume the BOM), anything else as UTF-8 (the
+ * default decoder strips a UTF-8 BOM). Used by the app flow so UTF-16 files
+ * work end-to-end — the text feeds both inspectDocument() and detection.
+ */
+export function decodeTextWithBom(arrayBuffer) {
+  const bytes = new Uint8Array(arrayBuffer);
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    return decoderUtf16Le ? decoderUtf16Le.decode(bytes)
+      : Buffer.from(bytes).toString("utf16le").replace(/^\uFEFF/, "");
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    return decoderUtf16Be ? decoderUtf16Be.decode(bytes)
+      : Buffer.from(bytes).toString("utf16be").replace(/^\uFEFF/, "");
+  }
+  return decoder ? decoder.decode(bytes) : Buffer.from(bytes).toString("utf8");
+}
+
 /**
  * The bytes the automaton should scan for a dropped file. UTF-8 (with or
  * without BOM) is scanned as-is; a UTF-16 BOM is decoded and re-encoded to
@@ -224,10 +261,10 @@ export function findRootElement(bytes, from = 0) {
 export function scanBytesOf(arrayBuffer) {
   const bytes = new Uint8Array(arrayBuffer);
   if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
-    return encoder.encode(new TextDecoder("utf-16le").decode(bytes));
+    return encoder.encode(decoderUtf16Le.decode(bytes));
   }
   if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
-    return encoder.encode(new TextDecoder("utf-16be").decode(bytes));
+    return encoder.encode(decoderUtf16Be.decode(bytes));
   }
   return bytes;
 }
@@ -245,6 +282,7 @@ export class FormatDetector {
   #custWeak;    // per rule: number[] of contains/prefix-literal ids
   #ac;          // the single AhoCorasick for every literal
   #ends;        // Int32Array(patternCount) scratch: earliest end per pattern
+  #litLens;     // Int32Array(patternCount): byte length of each interned literal
 
   /**
    * @param {Array} rules  manifest.detection entries:
@@ -255,15 +293,21 @@ export class FormatDetector {
    */
   constructor(rules, opts = {}) {
     this.scanLimit = Math.max(1, opts.scanLimit || 64 * 1024);
-    // Format Detective's RULE_ORDER: priority descending; the manifest order
-    // (already deterministic) breaks same-priority ties via a stable sort.
+    // Priority descending; the manifest order (already deterministic) breaks
+    // same-priority ties via a stable sort. Within equal priority the most
+    // specific evidence wins (see detect()).
     this.rules = [...rules].sort((a, b) => (b.priority || 0) - (a.priority || 0));
 
     // One automaton for every literal: all namespace URIs (the family-gate
     // evidence) and all Customization-ID literals, de-duplicated by value.
+    // Empty literals are dropped: an empty pattern has no root-goto entry, so
+    // the automaton could never report it — silently disabling the rule that
+    // declared it. A rule whose only evidence literals are empty behaves as a
+    // root-only rule.
     const literals = [];
     const idOf = new Map();
     const intern = (text) => {
+      if (typeof text !== "string" || text.length === 0) return -1;
       const existing = idOf.get(text);
       if (existing !== undefined) return existing;
       const id = literals.length;
@@ -272,54 +316,104 @@ export class FormatDetector {
       return id;
     };
     this.#nsPattern = [];      // per rule: automaton id of its namespace, or -1
-    this.#custExact = [];      // per rule: Int32Array of exact-literal ids
-    this.#custWeak = [];       // per rule: Int32Array of contains/prefix ids
+    this.#custExact = [];      // per rule: number[] of exact-literal ids (>= 0)
+    this.#custWeak = [];       // per rule: number[] of contains/prefix ids (>= 0)
     for (const rule of this.rules) {
-      this.#nsPattern.push(rule.root?.namespace ? intern(rule.root.namespace) : -1);
-      this.#custExact.push((rule.customization_exact || []).map(intern));
+      this.#nsPattern.push(intern(rule.root?.namespace));
+      this.#custExact.push((rule.customization_exact || []).map(intern).filter(id => id >= 0));
       this.#custWeak.push([
         ...(rule.customization_contains || []),
         ...(rule.customization_prefix || []),
-      ].map(intern));
+      ].map(intern).filter(id => id >= 0));
     }
     this.#ac = new AhoCorasick(literals);
     this.#ends = new Int32Array(Math.max(1, literals.length));
+    this.#litLens = new Int32Array(Math.max(1, literals.length));
+    for (let id = 0; id < literals.length; id++) this.#litLens[id] = literals[id].length;
   }
 
   /**
-   * Identifies the document's format from its raw bytes — no DOM, no parse.
+   * Identifies the document's format.
+   *
+   * @param {Uint8Array} bytes  raw file bytes
+   * @param {{ns?: string, local?: string, customizationID?: string}} [evidence]
+   *   the parsed document's field values (the app's inspectDocument meta).
+   *   When provided, detection is field-scoped: the namespace gate is equality
+   *   against the parsed namespace, and the Customization-ID evidence is
+   *   evaluated against the actual field values (exact = equality; contains /
+   *   prefix against the value) — the same semantics tools/validate.py uses,
+   *   so browser and CLI agree. Without evidence, detection is byte-scoped
+   *   (Format Detective's file-scoped "literal occurs in the window" family
+   *   gate).
    * @returns {{key: string, match: "exact"|"best"} | null}
    */
-  detect(bytes) {
-    const limit = Math.min(bytes.length, this.scanLimit);
-    this.#ac.earliestEnds(bytes, limit, this.#ends);
+  detect(bytes, evidence = null) {
+    const field = evidence != null;
+    if (!field) this.#ac.earliestEnds(bytes, Math.min(bytes.length, this.scanLimit), this.#ends);
 
-    // Document element local name, straight from the bytes.
+    // Document element local name: the parsed value when available, else the
+    // byte scan.
     let rootLocal = null;
-    const root = findRootElement(bytes);
-    if (root) rootLocal = decodeName(bytes, root.localStart, root.nameEnd);
+    if (field && evidence.local != null) {
+      rootLocal = evidence.local;
+    } else {
+      const root = findRootElement(bytes);
+      if (root) rootLocal = decodeName(bytes, root.localStart, root.nameEnd);
+    }
 
+    // Candidate selection: highest priority wins; among same-priority rules the
+    // most specific evidence wins (longest matching exact literal); the manifest
+    // order breaks any remaining ties (rules are priority-sorted, stably).
+    let bestKey = null, bestMatch = null, bestPriority = -Infinity, bestSpec = -1;
     for (let r = 0; r < this.rules.length; r++) {
       const rule = this.rules[r];
+      const priority = rule.priority || 0;
+      if (priority < bestPriority) break;   // sorted: nothing better can follow
       if (rootLocal === null || rootLocal !== rule.root?.local_name) continue;
-      // Family-gate evidence: the rule's namespace occurs in the window.
-      const ns = this.#nsPattern[r];
-      if (ns >= 0 && this.#ends[ns] < 0) continue;
-      // Customization-ID evidence: a rule's list is a set of alternatives —
-      // any one of its literals occurring in the window is a match.
-      const exact = this.#custExact[r];
-      if (exact.length) {
-        if (exact.some(id => this.#ends[id] >= 0)) return { key: rule.key, match: "exact" };
-        continue;
+
+      let spec, match;
+      if (field) {
+        // Field mode: the gates evaluate the document's parsed values.
+        if ((rule.root?.namespace ?? "") !== (evidence.ns ?? "")) continue;
+        const c = evidence.customizationID ?? "";
+        const exact = rule.customization_exact || [];
+        const weakLists = (rule.customization_contains || []).length
+          || (rule.customization_prefix || []).length;
+        if (exact.includes(c)) {
+          spec = utf8(c).length; match = "exact";
+        } else if ((rule.customization_contains || []).some(s => c.includes(s))
+                || (rule.customization_prefix || []).some(p => c.startsWith(p))) {
+          spec = 0; match = "best";
+        } else if (exact.length || weakLists) {
+          continue;                          // rule demands evidence it didn't get
+        } else {
+          spec = 0; match = "best";           // root-only rule
+        }
+      } else {
+        // Byte mode: the rule's namespace must occur in the scan window.
+        const ns = this.#nsPattern[r];
+        if (ns >= 0 && this.#ends[ns] < 0) continue;
+        // Customization-ID evidence: a rule's list is a set of alternatives —
+        // any one of its literals occurring in the window is a match.
+        const exact = this.#custExact[r];
+        if (exact.length) {
+          let specFound = -1;
+          for (const id of exact) {
+            if (this.#ends[id] >= 0 && this.#litLens[id] > specFound) specFound = this.#litLens[id];
+          }
+          if (specFound < 0) continue;
+          spec = specFound; match = "exact";
+        } else {
+          const weak = this.#custWeak[r];
+          if (weak.length && !weak.some(id => this.#ends[id] >= 0)) continue;
+          spec = 0; match = "best";
+        }
       }
-      const weak = this.#custWeak[r];
-      if (weak.length) {
-        if (weak.some(id => this.#ends[id] >= 0)) return { key: rule.key, match: "best" };
-        continue;
+
+      if (priority > bestPriority || (priority === bestPriority && spec > bestSpec)) {
+        bestKey = rule.key; bestMatch = match; bestPriority = priority; bestSpec = spec;
       }
-      // Root-only rule: the root element is the whole gate.
-      return { key: rule.key, match: "best" };
     }
-    return null;
+    return bestKey === null ? null : { key: bestKey, match: bestMatch };
   }
 }
