@@ -21,8 +21,10 @@
 
   <main>
     <p>Pick a format (or leave it on <strong>Auto-detect</strong>) and drop one or
-       more XML documents below. The page runs <strong>both</strong> validation
-       layers on each — XSD bundle (structure) and the format's Schematron
+       more XML documents below. The format picker is <strong>fuzzy-searchable</strong>:
+       type in the search box (e.g. <code>UBL.BE</code>) and the drop-down filters
+       and re-ranks live. The page runs <strong>both</strong> validation
+       layers on each file — XSD bundle (structure) and the format's Schematron
        (business rules) — and shows the results inline.</p>
 
     <div class="phive-callout">
@@ -55,14 +57,25 @@
     </div>
 
     <h2>How auto-detect works</h2>
-    <p>The format is inferred from the document's <strong>root element</strong>;
-       for UBL and CII documents the <strong>Customization ID</strong>
-       (<code>cbc:CustomizationID</code>, or for CII
-       <code>ram:GuidelineSpecifiedDocumentContextParameter/ram:ID</code>)
-       narrows it to the exact rule set. Auto-detect always selects the
-       <strong>latest</strong> shipped version of the matching specification.
-       The most specific rule wins, e.g. an XRechnung document is detected as
-       XRechnung rather than plain EN&nbsp;16931.</p>
+    <p>Auto-detect matches each document against the manifest's detection
+       rules: its <strong>root element</strong> and its
+       <strong>Customization ID</strong> (<code>cbc:CustomizationID</code>, or
+       for CII <code>ram:GuidelineSpecifiedDocumentContextParameter/ram:ID</code>)
+       are compared against every rule — the same field-scoped semantics the
+       CLI validator uses, so browser and CLI agree. Rules are evaluated
+       <strong>highest-priority first</strong>, and among equal-priority rules
+       the <strong>most specific</strong> evidence wins: an extended (chained)
+       Customization ID — e.g. the Italian Peppol/AGID one, which appends a
+       national suffix to the generic Peppol billing ID — is detected as the
+       specific format, never the generic one. Auto-detect always selects the
+       <strong>latest</strong> shipped version of the matching specification.</p>
+    <p>The detection engine (<code>site/assets/phive-detector.js</code>) also
+       ships a parse-free <strong>Aho-Corasick</strong> byte scanner — a port
+       of Format Detective's <code>AhoCorasick.java</code>: one bounded pass
+       (default 64&nbsp;KiB; add a <code>data-detect-scan-limit</code> attribute
+       to <code>#phive-validator</code> to override) over the raw file bytes,
+       no DOM. That file-scoped mode is what the unit tests exercise; the page
+       itself uses the field-scoped mode above.</p>
 
     <h2>What each layer checks</h2>
     <table>

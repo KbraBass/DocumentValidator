@@ -6,7 +6,11 @@
  *   2. Resolves the validation format — the chosen drop-down entry, or, on
  *      "Auto-detect (latest)", the highest-priority matching rule from the
  *      manifest (root element, then CustomizationID), which always points at
- *      the LATEST shipped spec version.
+ *      the LATEST shipped spec version. Detection compares the document's
+ *      parsed field values against the rules (phive-detector.js), using the
+ *      same field-scoped semantics tools/validate.py uses — browser and CLI
+ *      agree. The module's parse-free Aho-Corasick byte scanner (Format
+ *      Detective's file-scoped family gate) is exercised by the unit tests.
  *   3. Runs XSD validation via xmllint-wasm (libxml2), when the format ships
  *      a schema.
  *   4. Runs each Schematron ruleset (SEF) via Saxon-JS HE.
@@ -22,6 +26,8 @@
  * engine when Workers are unavailable.
  */
 import { createValidator } from "./phive-engine.js";
+import { FormatDetector, scanBytesOf, decodeTextWithBom } from "./phive-detector.js";
+import { rankItems } from "./phive-fuzzy.js";
 
 (function () {
   "use strict";
@@ -56,6 +62,10 @@ import { createValidator } from "./phive-engine.js";
       <section class="phive__panel" data-panel="validate">
         <div class="phive__controls">
           <label class="phive__format-label" for="phive-format">Validate as</label>
+          <input type="search" id="phive-format-filter" class="phive__format-filter"
+                 placeholder="Search formats — fuzzy (try: UBL.BE)" autocomplete="off" spellcheck="false"
+                 aria-label="Filter the format list (fuzzy)">
+          <span id="phive-filter-status" class="phive__hint" role="status" aria-live="polite"></span>
           <select id="phive-format"><option value="">Auto-detect (latest)</option></select>
           <label class="phive__dep-toggle"><input type="checkbox" id="phive-hide-deprecated" checked> Hide deprecated</label>
         </div>
@@ -65,7 +75,7 @@ import { createValidator } from "./phive-engine.js";
           <span class="phive__hint">…or drop them here. Multiple files OK. Nothing leaves your browser.</span>
         </label>
         <div class="phive__bar">
-          <span id="phive-status">Loading manifest…</span>
+          <span id="phive-status" role="status" aria-live="polite">Loading manifest…</span>
           <button type="button" id="phive-run" disabled>Validate</button>
           <button type="button" id="phive-clear" disabled>Clear</button>
         </div>
@@ -98,6 +108,8 @@ import { createValidator } from "./phive-engine.js";
   const clearBtn  = document.getElementById("phive-clear");
   const listEl    = document.getElementById("phive-results");
   const formatSel = document.getElementById("phive-format");
+  const filterEl  = document.getElementById("phive-format-filter");
+  const filterStatusEl = document.getElementById("phive-filter-status");
   const hideDepEl = document.getElementById("phive-hide-deprecated");
 
   let queuedFiles = [];
@@ -154,45 +166,111 @@ import { createValidator } from "./phive-engine.js";
     return _manifest;
   }
 
-  // Populate the drop-down from the manifest, grouped into <optgroup>s by
-  // phive-rules module. Auto-detect stays the first/default option. The
-  // "Hide deprecated" toggle re-renders the list, keeping the current
-  // selection if it's still visible.
-  function populateFormatSelect() {
+  // Display text for a format option: label + version/deprecation tags. The
+  // tag words are also searchable on purpose (typing "deprecated" lists them).
+  function optionText(f) {
+    const tags = [];
+    if (f.version) tags.push("v" + f.version);
+    if (f.deprecated) tags.push("deprecated");
+    if (!f.autodetect && !f.deprecated) tags.push("manual");
+    return tags.length ? `${f.label} — ${tags.join(", ")}` : f.label;
+  }
+
+  // (Re)build the format drop-down from the manifest: grouped into <optgroup>s
+  // by phive-rules module, filtered + re-ranked by the fuzzy search box, with
+  // deprecated formats hidden per the toggle. Filtering REBUILDS the option
+  // list rather than toggling option.hidden — hidden-on-option support is
+  // uneven across engines, a rebuild always works. The native <select> stays
+  // the source of truth: external code (tests, scripts) that reads or sets
+  // formatSel.value is unaffected, and the selected option is always kept
+  // visible (pinned first in its group) so the filter can never hide it.
+  function renderFormatOptions() {
     if (!_manifest) return;
     const hideDep = hideDepEl.checked;
+    const q = filterEl.value.trim();
     const prev = formatSel.value;
     // wipe everything except the first (Auto-detect) option
     while (formatSel.options.length > 1) formatSel.remove(1);
     const order = _manifest.groups && _manifest.groups.length
       ? _manifest.groups
       : [...new Set(_manifest.formats.map(f => f.group || "formats"))];
-    let shown = 0;
     for (const g of order) {
       const inGroup = _manifest.formats.filter(f =>
         (f.group || "formats") === g && !(hideDep && f.deprecated));
       if (!inGroup.length) continue;
+      // Fuzzy-filter + re-rank within the group (best first, manifest order
+      // on ties); keep the current selection visible even when it doesn't match.
+      let visible = q
+        ? rankItems(q, inGroup.map(f => ({ f, text: `${optionText(f)} ${f.key}` }))).map(r => r.item.f)
+        : inGroup;
+      if (q && prev && !visible.some(f => f.key === prev)) {
+        const sel = inGroup.find(f => f.key === prev);
+        if (sel) visible = [sel, ...visible];
+      }
+      if (!visible.length) continue;
       const og = document.createElement("optgroup");
       og.label = g;
-      for (const f of inGroup) {
+      for (const f of visible) {
         const opt = document.createElement("option");
         opt.value = f.key;
-        const tags = [];
-        if (f.version) tags.push("v" + f.version);
-        if (f.deprecated) tags.push("deprecated");
-        if (!f.autodetect && !f.deprecated) tags.push("manual");
-        opt.textContent = tags.length ? `${f.label} — ${tags.join(", ")}` : f.label;
+        opt.textContent = optionText(f);
+        // What the fuzzy filter scores against: display text + the VESID key.
+        opt.dataset.search = `${opt.textContent} ${f.key}`;
         og.appendChild(opt);
-        shown++;
       }
       formatSel.appendChild(og);
     }
     // restore selection if still present, else fall back to Auto-detect
     formatSel.value = [...formatSel.options].some(o => o.value === prev) ? prev : "";
-    const total = _manifest.formats.length;
-    statusEl.textContent = `Idle — ${shown} of ${total} formats`
-      + (hideDep ? " (deprecated hidden)" : "");
+    // Filter feedback goes to its own element, so typing can't clobber the
+    // run-progress line (and vice versa). The denominator counts what the
+    // deprecated toggle currently shows, so the two messages agree.
+    const base = _manifest.formats.filter(f => !(hideDep && f.deprecated)).length;
+    const shown = [...formatSel.options].filter(o => o.value).length;
+    filterStatusEl.textContent = q
+      ? `${shown} of ${base} format${base === 1 ? "" : "s"} match “${q}”`
+        + (hideDep ? " (deprecated hidden)" : "")
+      : "";
+    if (!q) {
+      statusEl.textContent = `Idle — ${shown} of ${base} formats`
+        + (hideDep ? " (deprecated hidden)" : "");
+    }
   }
+
+  // Selecting from the native drop-down clears the filter, so the list doesn't
+  // stay filtered/re-ranked under the user after a hand-over.
+  formatSel.addEventListener("change", () => {
+    if (filterEl.value) { filterEl.value = ""; renderFormatOptions(); }
+  });
+
+  // The fuzzy filter input drives the drop-down; Enter picks the best match,
+  // ArrowDown hands over to the native select, Escape clears the filter.
+  filterEl.addEventListener("input", renderFormatOptions);
+  filterEl.addEventListener("keydown", (e) => {
+    if (e.isComposing || e.keyCode === 229) return;   // never act mid-IME-composition
+    if (e.key === "Enter") {
+      e.preventDefault();
+      const q = filterEl.value.trim();
+      if (!q) return;   // empty query: no-op (keeps "Auto-detect")
+      // The globally best fuzzy match across all groups (not just the first
+      // group that happens to have one).
+      const opts = [...formatSel.querySelectorAll("option")].filter(o => o.value);
+      const ranked = rankItems(q, opts.map(o => ({ o, text: o.dataset.search })));
+      const best = ranked.length ? ranked[0].item.o : null;
+      if (best) {
+        formatSel.value = best.value;
+        filterEl.value = "";
+        renderFormatOptions();
+        formatSel.focus();
+      }
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      formatSel.focus();
+    } else if (e.key === "Escape") {
+      if (filterEl.value) { filterEl.value = ""; renderFormatOptions(); }
+      else filterEl.blur();
+    }
+  });
 
   async function initUI() {
     try {
@@ -202,8 +280,8 @@ import { createValidator } from "./phive-engine.js";
       console.error(e);
       return;
     }
-    hideDepEl.addEventListener("change", populateFormatSelect);
-    populateFormatSelect();
+    hideDepEl.addEventListener("change", renderFormatOptions);
+    renderFormatOptions();
   }
 
   // ── XML inspection + format resolution ────────────────────────────
@@ -224,28 +302,30 @@ import { createValidator } from "./phive-engine.js";
     return { rootQName: ns ? `{${ns}}${local}` : local, ns, local, customizationID: cust };
   }
 
-  // Returns { key, match } where match is the detection quality:
-  //   'exact'  — the document's Customization ID matched exactly (high confidence)
-  //   'best'   — matched only by a substring / prefix / root element (verify!)
-  function autoDetectKey(manifest, meta) {
-    for (const rule of manifest.detection) {       // pre-sorted by priority
-      if (rule.root.namespace !== meta.ns || rule.root.local_name !== meta.local) continue;
-      const c = meta.customizationID;
-      if ((rule.customization_exact || []).includes(c)) return { key: rule.key, match: "exact" };
-      if ((rule.customization_contains || []).some(s => c.includes(s))) return { key: rule.key, match: "best" };
-      if ((rule.customization_prefix || []).some(p => c.startsWith(p))) return { key: rule.key, match: "best" };
-      const hasCust = rule.customization_contains || rule.customization_exact || rule.customization_prefix;
-      if (!hasCust) return { key: rule.key, match: "best" };   // root-only rule
+  // Auto-detection (phive-detector.js) evaluates the manifest's detection rules
+  // against the document's PARSED field values — root element, namespace and
+  // Customization ID — with the same field-scoped semantics tools/validate.py
+  // uses, so browser and CLI agree (an extended/chained Customization ID, e.g.
+  // the Italian Peppol/AGID one, routes to the most specific rule). Among
+  // same-priority rules the most specific evidence wins. Returns { key, match }
+  // where match is the detection quality:
+  //   'exact'  — the document's Customization ID equals a rule's exact literal (high confidence)
+  //   'best'   — matched only by a contains/prefix literal or the root element (verify!)
+  let _detector = null;
+  function detectorFor(manifest) {
+    if (!_detector) {
+      const scanLimit = parseInt(root.dataset.detectScanLimit, 10) || undefined;
+      _detector = new FormatDetector(manifest.detection || [], { scanLimit });
     }
-    return null;
+    return _detector;
   }
 
-  function resolveFormat(manifest, meta) {
+  function resolveFormat(manifest, meta, bytes) {
     const chosen = formatSel.value;
     if (chosen) {
       return { fmt: manifest.formats.find(f => f.key === chosen) || null, auto: false, match: null };
     }
-    const hit = autoDetectKey(manifest, meta);
+    const hit = detectorFor(manifest).detect(bytes, meta);
     const fmt = hit ? (manifest.formats.find(f => f.key === hit.key) || null) : null;
     return { fmt, auto: true, match: hit ? hit.match : null };
   }
@@ -395,10 +475,15 @@ import { createValidator } from "./phive-engine.js";
         };
         const ft0 = performance.now();
         try {
-          const text = await file.text();
+          const buf = await file.arrayBuffer();
+          // BOM-aware decode: UTF-16 documents work end-to-end (inspect +
+          // detect + validate), not just at the byte-scanner level.
+          const text = decodeTextWithBom(buf);
           const meta = inspectDocument(text);
           rec.root = meta.rootQName; rec.custom = meta.customizationID;
-          const { fmt, auto, match } = resolveFormat(manifest, meta);
+          // Auto-detect compares the parsed field values (ns / local / cust ID)
+          // against the detection rules — the same semantics the CLI uses.
+          const { fmt, auto, match } = resolveFormat(manifest, meta, scanBytesOf(buf));
           rec.auto = auto; rec.match = match;
           renderMeta(row, meta, fmt, auto);
           renderBanner(row, auto, match, fmt);

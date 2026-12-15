@@ -35,9 +35,25 @@ doctype/root. `build_manifest.py` turns each into a format:
   filesystem-discovered formats (`discover_leftovers`, Schematron-only).
 
 The UI groups formats by module in `<optgroup>`s and has a **Hide deprecated**
-toggle (default on). After a batch, the **Analytics** tab renders a printable,
-filterable dashboard from the per-file results (summary cards, segmented
-pass/fail bars, top-10 failing rules, file table).
+toggle (default on). A fuzzy search box (`site/assets/phive-fuzzy.js`) filters
+and re-ranks the drop-down live; the native `#phive-format` `<select>` stays
+the source of truth (tests/scripts drive it directly). After a batch, the
+**Analytics** tab renders a printable, filterable dashboard from the per-file
+results (summary cards, segmented pass/fail bars, top-10 failing rules, file
+table).
+
+**Auto-detect** (`site/assets/phive-detector.js`) evaluates `manifest.detection`
+rules priority-first; among equal-priority rules the most specific evidence wins
+(longest matching exact Customization-ID literal), so a generic rule can never
+shadow a more specific one (e.g. the Italian Peppol/AGID IDs extend the generic
+Peppol billing ID). The app passes the parsed field values (`inspectDocument()`
+meta: ns / local / customizationID) into `FormatDetector.detect()`, so detection
+is field-scoped — the same semantics `tools/validate.py` uses, keeping browser
+and CLI in agreement. The module also provides a parse-free byte mode
+(`detect(bytes)`): Format Detective's file-scoped "literal occurs in the bounded
+scan window" family gate, one Aho-Corasick pass (default 64 KiB; add a
+`data-detect-scan-limit` attribute to `#phive-validator` to override) — that mode
+is what the unit tests exercise. Unit tests: `node --test tests/js/`.
 
 **Validation runs in a Web Worker pool.** `site/assets/phive-engine.js` is the
 shared, DOM-free engine (xmllint XSD + Saxon SVRL). `phive-worker.js` is a
