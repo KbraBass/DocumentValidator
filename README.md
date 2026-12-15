@@ -41,7 +41,7 @@ detection rules and the selectable formats are authored in
 
 The detection engine (`site/assets/phive-detector.js`) also ships a parse-free
 **Aho-Corasick** byte scanner — a faithful port of Format Detective's
-`formatdetective/AhoCorasick.java` (dh-bastron, internal-only repo): one
+`formatdetective/AhoCorasick.java`: one
 bounded pass (default 64 KiB window; add a `data-detect-scan-limit` attribute
 to `#phive-validator` to override) over the raw file bytes, no DOM — Format
 Detective's file-scoped "literal occurs in the window" family gate. The unit

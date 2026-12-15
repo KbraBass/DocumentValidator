@@ -1,6 +1,5 @@
 /* Parse-free format detection for the browser, using the same underlying
- * logic as Basware's Format Detective (format-detective / format-detective-java,
- * vendored into bastron):
+ * logic as Format Detective (format-detective / format-detective-java):
  *
  *   1. AhoCorasick  — a dense byte automaton reporting the earliest end of
  *      every pattern in ONE pass over the raw document bytes. Faithful port of
